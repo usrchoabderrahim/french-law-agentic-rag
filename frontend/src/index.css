@@ -1,0 +1,302 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* Tailwind theme configuration */
+@theme inline {
+  --color-workspace: var(--app-workspace);
+  --color-sidebar: var(--app-sidebar);
+  --color-primary: var(--app-primary);
+  --color-muted: var(--app-muted);
+  --color-line: var(--app-line);
+  --color-hover: var(--app-hover);
+  --color-accent: var(--app-accent);
+  --color-accent-hover: var(--app-accent-hover);
+  --color-accent-foreground: var(--app-accent-foreground);
+  --color-active: var(--app-active);
+
+  --font-serif: Georgia, "Times New Roman", serif;
+  --font-sans: Inter, system-ui, -apple-system, sans-serif;
+}
+
+/* ========================================
+   LIGHT THEME
+   ======================================== */
+
+:root {
+  --app-workspace: #ffffff;
+  --app-sidebar: #f5f5f2;
+  --app-primary: #242722;
+  --app-muted: #73766e;
+  --app-line: #e2e3dd;
+  --app-hover: #eeefe9;
+
+  --app-accent: #242722;
+  --app-accent-hover: #3b4038;
+  --app-accent-foreground: #ffffff;
+
+  --app-active: #e4e5df;
+
+  --scrollbar-color: #d1d3cc;
+  --scrollbar-hover: #a5a89f;
+
+  --selection-background: #dce1d6;
+  --selection-color: #242722;
+
+  --focus-color: #73766e;
+
+  font-family: Inter, system-ui, -apple-system,
+    BlinkMacSystemFont, "Segoe UI", sans-serif;
+
+  color-scheme: light;
+
+  background-color: var(--app-workspace);
+  color: var(--app-primary);
+
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* ========================================
+   DARK THEME
+   ======================================== */
+
+:root.dark,
+:root[data-theme="dark"] {
+  --app-workspace: #191b19;
+  --app-sidebar: #222522;
+  --app-primary: #e5e7e1;
+  --app-muted: #a5aaa1;
+  --app-line: #363b34;
+  --app-hover: #2e332d;
+
+  --app-accent: #dce3d6;
+  --app-accent-hover: #c5d0bd;
+  --app-accent-foreground: #242722;
+
+  --app-active: #353b32;
+
+  --scrollbar-color: #41463e;
+  --scrollbar-hover: #62695e;
+
+  --selection-background: #414b3a;
+  --selection-color: #f0f2ed;
+
+  --focus-color: #a5b39c;
+
+  color-scheme: dark;
+}
+
+/* ========================================
+   GLOBAL APPLICATION LAYOUT
+   ======================================== */
+
+html,
+body,
+#root {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+
+  background-color: var(--app-workspace);
+  color: var(--app-primary);
+}
+
+body {
+  overflow: hidden;
+
+  transition:
+    background-color 180ms ease,
+    color 180ms ease;
+}
+
+/* ========================================
+   SCROLLBAR
+   ======================================== */
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-color) transparent;
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--scrollbar-color);
+  border-radius: 10px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--scrollbar-hover);
+}
+
+/* ========================================
+   TEXT SELECTION
+   ======================================== */
+
+::selection {
+  background: var(--selection-background);
+  color: var(--selection-color);
+}
+
+/* ========================================
+   KEYBOARD ACCESSIBILITY
+   ======================================== */
+
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+textarea:focus-visible,
+select:focus-visible {
+  outline: 2px solid var(--focus-color);
+  outline-offset: 3px;
+}
+
+/* ========================================
+   EXISTING COMPONENT COMPATIBILITY
+   ======================================== */
+
+/* Primary buttons */
+
+.dark .bg-primary.text-white {
+  background-color: var(--app-accent);
+  color: var(--app-accent-foreground);
+}
+
+.dark .hover\:bg-\[\#3b4038\]:hover {
+  background-color: var(--app-accent-hover);
+}
+
+/* Active conversation */
+
+.dark .bg-\[\#e4e5df\] {
+  background-color: var(--app-active);
+}
+
+/* Conversation menu */
+
+.dark .bg-\[\#deded9\] {
+  background-color: var(--app-hover);
+}
+
+.dark .hover\:bg-\[\#deded9\]:hover {
+  background-color: var(--app-active);
+}
+
+/* Existing white backgrounds */
+
+.dark .bg-white {
+  background-color: var(--app-workspace);
+}
+
+/* Preserve white foreground on destructive buttons */
+
+.dark .bg-red-600.text-white {
+  color: #ffffff;
+}
+
+/* ========================================
+   DARK MODE STATUS COLORS
+   ======================================== */
+
+/* Error and danger */
+
+.dark .bg-red-50 {
+  background-color: #382322;
+}
+
+.dark .hover\:bg-red-50:hover {
+  background-color: #432927;
+}
+
+.dark .border-red-200 {
+  border-color: #70433e;
+}
+
+.dark .text-red-600 {
+  color: #f29b95;
+}
+
+.dark .text-red-700 {
+  color: #f2aaa5;
+}
+
+/* Warning */
+
+.dark .bg-amber-50 {
+  background-color: #382e1e;
+}
+
+.dark .border-amber-200 {
+  border-color: #705b32;
+}
+
+.dark .text-amber-600 {
+  color: #e5bb70;
+}
+
+.dark .text-amber-700 {
+  color: #ebc985;
+}
+
+.dark .text-amber-800 {
+  color: #f1d49b;
+}
+
+/* Success */
+
+/* ========================================
+   DARK MODE EMERALD COLORS
+   ======================================== */
+
+.dark .bg-emerald-50 {
+  background-color: #233529;
+}
+
+.dark .border-emerald-200 {
+  border-color: #3b6348;
+}
+
+.dark .text-emerald-600 {
+  color: #8fcea0;
+}
+
+.dark .text-emerald-700 {
+  color: #a2d8ae;
+}
+
+.dark .text-emerald-800 {
+  color: #b2dfbb;
+}
+
+/* ========================================
+   REDUCED MOTION ACCESSIBILITY
+   ======================================== */
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+/* Clean chat composer textarea */
+textarea,
+textarea:focus,
+textarea:focus-visible {
+  border: none !important;
+  outline: none !important;
+  box-shadow: none !important;
+}
