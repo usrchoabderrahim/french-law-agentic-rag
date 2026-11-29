@@ -43,10 +43,9 @@ def _anchor_rag_paths() -> None:
 
 
 _anchor_rag_paths()
-if "pytest" not in sys.modules:
-    # autres chemins relatifs éventuels (index Chroma…) : racine du dépôt comme répertoire
-    # courant. Pas sous pytest, qui résout ses chemins de tests après le chargement des réglages.
-    os.chdir(REPO_ROOT)
+# Pas de os.chdir ici : l'auto-reload de runserver relance « manage.py » depuis le répertoire
+# courant. Le changement de répertoire (autres chemins relatifs de src/, ex. index Chroma) est
+# fait par api.rag_service.get_rag() juste avant de charger le vrai agent.
 
 
 def env_bool(name: str, default: bool = False) -> bool:
