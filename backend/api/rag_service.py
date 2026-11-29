@@ -6,6 +6,7 @@ Aucune modification de src/agent : la progression vient d'une sous-classe qui en
 from __future__ import annotations
 
 import logging
+import os
 import threading
 import time
 from functools import lru_cache
@@ -78,6 +79,8 @@ def get_rag():
                     from .fake_rag import FakeAgenticRAG
                     rag = FakeAgenticRAG()
                 else:
+                    # chemins relatifs de src/ (data/…) : racine du dépôt comme répertoire courant
+                    os.chdir(settings.REPO_ROOT)
                     rag = _make_tracked_class()()
                     _warm_retrieval(rag)                 # charge corpus (+ bge-m3) maintenant
                     for name in LAZY_NODES:
