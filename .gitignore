@@ -1,6 +1,7 @@
 # Secrets et configuration locale
 .env
 .env.*
+!.env.example
 *.pem
 *.key
 secrets/
@@ -27,3 +28,32 @@ build/
 out/
 # Données locales (embeddings, index, caches) : jamais versionnées
 data/
+
+# Environnements virtuels Python
+.venv/
+venv/
+env/
+ENV/
+
+# Python : bytecode, paquets, caches d'outils
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+*.egg
+pip-wheel-metadata/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+.ipynb_checkpoints/
+
+# Django (backend/)
+db.sqlite3
+db.sqlite3-journal
+backend/staticfiles/
+backend/media/
+celerybeat-schedule
+celerybeat.pid
