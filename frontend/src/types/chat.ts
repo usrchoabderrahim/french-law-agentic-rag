@@ -1,8 +1,10 @@
 import type { LegalSource } from '../components/sources/SourceCard'
 import type { AgentStatus } from './agent'
 
-// User feedback on assistant responses
-export type MessageFeedback = 'positive' | 'negative' | null
+export type MessageFeedback =
+  | 'positive'
+  | 'negative'
+  | null
 
 export interface Message {
   id: number
@@ -12,7 +14,7 @@ export interface Message {
   // Legal references
   sources?: number[]
 
-  // Existing verification fields
+  // Verification
   verified?: boolean
   insufficientEvidence?: boolean
 
@@ -21,7 +23,11 @@ export interface Message {
   confidence?: number | null
   latencyMs?: number
 
-  // User feedback
+  // Backend job information
+  jobId?: string
+  degraded?: boolean
+
+  // Local feedback
   feedback?: MessageFeedback
 }
 

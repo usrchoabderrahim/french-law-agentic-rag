@@ -33,6 +33,24 @@ export default function ResponseMetadata({
       ? Math.round(confidence * 1000) / 10
       : null
 
+  const confidenceLabel =
+    hasConfidence
+      ? confidence >= 0.8
+        ? 'Élevée'
+        : confidence >= 0.6
+          ? 'Moyenne'
+          : 'Faible'
+      : null
+
+  const confidenceColor =
+    hasConfidence
+      ? confidence >= 0.8
+        ? 'bg-emerald-500'
+        : confidence >= 0.6
+          ? 'bg-amber-500'
+          : 'bg-red-400'
+      : ''
+
   const processingTime =
     hasLatency
       ? (latencyMs / 1000).toFixed(2)
@@ -41,7 +59,6 @@ export default function ResponseMetadata({
   return (
     <div className="space-y-3 rounded-xl border border-line bg-sidebar p-4">
 
-      {/* Global confidence */}
       {confidencePercent !== null && (
 
         <div>
@@ -56,29 +73,33 @@ export default function ResponseMetadata({
               />
 
               <span className="text-xs font-medium text-primary">
+
                 Confiance globale
+
               </span>
 
             </div>
 
-            <span className="text-sm font-semibold text-primary">
-              {confidencePercent} %
+            <span className="text-xs font-semibold text-primary">
+
+              {confidencePercent} % — {confidenceLabel}
+
             </span>
 
           </div>
 
-          {/* Confidence progress bar */}
           <div
             role="progressbar"
             aria-label="Confiance globale"
             aria-valuemin={0}
             aria-valuemax={100}
             aria-valuenow={confidencePercent}
-            className="h-1.5 overflow-hidden rounded-full bg-[#deded9]"
+            aria-valuetext={`${confidencePercent} %, ${confidenceLabel}`}
+            className="h-1.5 overflow-hidden rounded-full bg-active"
           >
 
             <div
-              className="h-full rounded-full bg-primary transition-all duration-500"
+              className={`h-full rounded-full transition-all duration-500 ${confidenceColor}`}
               style={{
                 width: `${confidencePercent}%`,
               }}
@@ -87,21 +108,23 @@ export default function ResponseMetadata({
           </div>
 
           <p className="mt-2 text-[10px] leading-relaxed text-muted">
+
             Score d’évaluation des preuves documentaires.
             Il ne garantit pas l’exactitude juridique
             de la réponse.
+
           </p>
 
         </div>
 
       )}
 
-      {/* Separator */}
       {hasConfidence && hasLatency && (
+
         <div className="border-t border-line" />
+
       )}
 
-      {/* Processing time */}
       {processingTime !== null && (
 
         <div className="flex items-center justify-between gap-3">
@@ -114,13 +137,17 @@ export default function ResponseMetadata({
             />
 
             <span className="text-xs text-muted">
+
               Temps de traitement
+
             </span>
 
           </div>
 
           <span className="text-xs font-medium text-primary">
+
             {processingTime} s
+
           </span>
 
         </div>

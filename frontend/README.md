@@ -1,75 +1,306 @@
-# React + TypeScript + Vite
+# Juris AI — Frontend
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+Interface web d'un assistant de recherche juridique basé
+sur une architecture Agentic RAG.
 
-Currently, two official plugins are available:
+Ce frontend permet aux utilisateurs d'interroger des corpus
+documentaires, de consulter des réponses accompagnées de
+références et de suivre le traitement de leurs questions.
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+## 1. Technologies utilisées
 
-## React Compiler
+- React
+- TypeScript
+- Vite
+- Tailwind CSS
+- Lucide React
+- React Markdown
+- Oxlint
+- API REST Django / Django REST Framework
+- Authentification JWT
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+## 2. Fonctionnalités
 
-## Expanding the ESLint configuration
+### Espace utilisateur
 
-If you are developing a production application, we recommend updating the configuration to enable type-aware lint rules:
+- Interface conversationnelle de recherche juridique.
+- Création et suppression des conversations.
+- Historique des conversations.
+- Sélection des corpus documentaires.
+- Affichage des références et des extraits documentaires.
+- Affichage du niveau de confiance des réponses.
+- Suivi de la progression du workflow agentique.
+- Gestion des réponses partielles.
+- Gestion des preuves insuffisantes.
+- Gestion des erreurs et des réponses dégradées.
+- Export des conversations.
+- Mode clair et mode sombre.
+- Interface responsive.
 
-```js
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
+### Espace administrateur
 
-      // Remove tseslint.configs.recommended and replace with this
-      tseslint.configs.recommendedTypeChecked,
-      // Alternatively, use this for stricter rules
-      tseslint.configs.strictTypeChecked,
-      // Optionally, add this for stylistic rules
-      tseslint.configs.stylisticTypeChecked,
+- Authentification sécurisée par JWT.
+- Tableau de bord des traitements.
+- Consultation des traces d'exécution.
+- Consultation des étapes du workflow agentique.
+- Affichage des informations relatives aux traitements.
 
-      // Other configs...
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
+## 3. Architecture du frontend
 
+```text
+frontend/
+├── public/
+├── src/
+│   ├── components/
+│   │   ├── admin/
+│   │   ├── auth/
+│   │   ├── chat/
+│   │   ├── layout/
+│   │   ├── settings/
+│   │   └── sources/
+│   ├── hooks/
+│   ├── lib/
+│   │   ├── api.ts
+│   │   └── api-types.ts
+│   ├── types/
+│   ├── App.tsx
+│   └── main.tsx
+├── .env.example
+├── .gitignore
+├── package.json
+└── README.md
 ```
 
-You can also install [eslint-plugin-react-x](https://npmx.dev/package/eslint-plugin-react-x) and [eslint-plugin-react-dom](https://npmx.dev/package/eslint-plugin-react-dom) for React-specific lint rules:
+Les composants sont organisés par domaine fonctionnel.
+La communication avec le backend est centralisée dans
+le client API.
 
-```js
-// eslint.config.js
-import reactX from 'eslint-plugin-react-x'
-import reactDom from 'eslint-plugin-react-dom'
+## 4. Prérequis
 
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-      // Enable lint rules for React
-      reactX.configs['recommended-typescript'],
-      // Enable lint rules for React DOM
-      reactDom.configs.recommended,
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
+- Node.js compatible avec la version de Vite utilisée.
+- npm.
+- Git.
+- Backend Django pour le fonctionnement connecté.
 
+## 5. Installation
+
+Cloner le dépôt :
+
+```bash
+git clone https://github.com/usrchoabderrahim/french-law-agentic-rag.git
 ```
+
+Accéder au dossier frontend :
+
+```bash
+cd french-law-agentic-rag/frontend
+```
+
+Installer les dépendances :
+
+```bash
+npm install
+```
+
+## 6. Configuration
+
+Créer un fichier `.env` dans le dossier `frontend/`
+à partir du fichier `.env.example`.
+
+### Mode connecté au backend
+
+```env
+VITE_API_URL=http://localhost:8000/api/v1
+VITE_USE_MOCK=false
+```
+
+Le backend Django doit être démarré sur le port 8000.
+
+La configuration CORS du backend doit autoriser
+l'origine suivante :
+
+```text
+http://localhost:5173
+```
+
+### Mode démonstration frontend
+
+Pour utiliser l'interface sans serveur Django :
+
+```env
+VITE_API_URL=http://localhost:8000/api/v1
+VITE_USE_MOCK=true
+```
+
+Ce mode utilise des données simulées et est réservé
+au développement.
+
+Ne pas enregistrer de secrets dans les variables VITE,
+car elles sont accessibles depuis le navigateur.
+
+## 7. Démarrage
+
+```bash
+npm run dev
+```
+
+L'application est accessible à l'adresse :
+
+```text
+http://localhost:5173
+```
+
+## 8. Communication avec le backend
+
+Le frontend communique avec une API REST Django
+ayant pour préfixe :
+
+```text
+/api/v1
+```
+
+Les principales fonctionnalités intégrées sont :
+
+| Fonctionnalité | Méthode HTTP |
+|---|---|
+| Initialisation du visiteur | POST |
+| Authentification | POST |
+| Renouvellement du jeton JWT | POST |
+| Identification de l'utilisateur | GET |
+| Consultation des corpus | GET |
+| Création d'une conversation | POST |
+| Consultation des conversations | GET |
+| Suppression d'une conversation | DELETE |
+| Soumission d'une question | POST |
+| Consultation d'un traitement | GET |
+| Consultation des traitements administrateur | GET |
+| Consultation d'une trace d'exécution | GET |
+
+### Cycle de traitement d'une question
+
+1. L'utilisateur sélectionne les corpus documentaires.
+2. L'utilisateur soumet une question.
+3. Le frontend transmet la question au backend.
+4. Le backend retourne un identifiant de traitement.
+5. Le frontend interroge périodiquement l'API.
+6. La progression du traitement est affichée.
+7. La réponse finale et ses références sont récupérées.
+8. Les résultats sont affichés dans la conversation.
+
+Le polling est effectué toutes les deux secondes
+pendant le traitement.
+
+## 9. Workflow agentique
+
+Le frontend affiche les étapes communiquées
+par le backend :
+
+1. Garde d'entrée.
+2. Orchestrateur.
+3. Chercheur.
+4. Vérificateur.
+5. Générateur final.
+6. Contrôle des citations.
+7. Repli.
+8. Finalisation.
+
+Le chemin d'exécution dépend de la question
+et des décisions prises par le backend.
+
+## 10. Corpus documentaires
+
+Deux corpus sont disponibles par défaut :
+
+- FST Béni Mellal.
+- Bulletins officiels (OCR).
+
+L'utilisateur peut sélectionner un ou plusieurs
+corpus avant de soumettre sa question.
+
+La liste des corpus est récupérée depuis l'API.
+
+## 11. Routes principales
+
+| Route | Description |
+|---|---|
+| `/` | Assistant juridique |
+| `/c/:id` | Conversation |
+| `/login` | Connexion administrateur |
+| `/admin/jobs` | Tableau de bord administrateur |
+| `/admin/traces/:id` | Trace d'exécution |
+
+L'accès aux ressources administrateur est contrôlé
+par le backend.
+
+## 12. Vérification et compilation
+
+Vérifier la qualité du code :
+
+```bash
+npm run lint
+```
+
+Générer la version de production :
+
+```bash
+npm run build
+```
+
+Prévisualiser la version compilée :
+
+```bash
+npm run preview
+```
+
+Les fichiers compilés sont générés dans le dossier
+`dist/`.
+
+## 13. État de validation
+
+Les tests manuels réalisés portent principalement sur :
+
+- La communication avec l'API Django.
+- L'authentification administrateur.
+- La soumission des questions.
+- La récupération des réponses.
+- L'affichage des références documentaires.
+- L'affichage des niveaux de confiance.
+- La gestion des réponses partielles.
+- La gestion des preuves insuffisantes.
+- L'adaptation de l'interface aux tailles d'écran.
+- La compilation du frontend.
+- La vérification du code avec le linter.
+
+## 14. Limites actuelles
+
+Les tests d'intégration ont été réalisés avec le
+backend Django utilisant FakeAgenticRAG (RAG_FAKE=1).
+
+La communication HTTP réelle avec Django a été testée,
+mais les réponses générées pendant ces tests sont simulées.
+
+La validation du moteur RAG réel, des embeddings,
+de la recherche documentaire et du LLM nécessite
+la configuration complète du backend.
+
+L'indicateur de réponse vérifiée ne distingue pas encore
+le moteur FakeAgenticRAG du moteur RAG réel lorsque
+le frontend est connecté à Django.
+
+Le renommage des conversations n'est pas pris en charge
+par l'API actuelle.
+
+Les évaluations des réponses sont conservées localement
+dans l'état de l'interface et ne sont pas persistées
+par le backend.
+
+La validation exhaustive des endpoints, des permissions
+et des scénarios d'expiration de session reste à compléter.
+
+## 15. Avertissement
+
+Juris AI est un outil d'aide à la recherche
+d'information juridique.
+
+Les réponses fournies ne remplacent pas un conseil
+juridique professionnel.

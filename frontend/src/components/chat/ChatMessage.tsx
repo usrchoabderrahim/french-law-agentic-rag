@@ -32,6 +32,7 @@ interface ChatMessageProps {
   status?: AgentStatus
   confidence?: number | null
   latencyMs?: number
+  degraded?: boolean
   isLoading?: boolean
 
   // Display preferences
@@ -46,6 +47,97 @@ interface ChatMessageProps {
   onEdit?: (content: string) => void
   onRegenerate?: () => void
   onFeedback?: (feedback: MessageFeedback) => void
+  onRetry?: () => void
+  onOpenTrace?: () => void
+}
+
+// Markdown citation transformation
+interface MarkdownNode {
+  type: string
+  value?: string
+  url?: string
+  children?: MarkdownNode[]
+}
+
+function citationPlugin(sourceIds: number[]) {
+
+  const allowed = new Set(sourceIds)
+
+  return function plugin() {
+
+    return function transform(tree: MarkdownNode) {
+
+      function visit(node: MarkdownNode): void {
+
+        if (
+          !node.children ||
+          [
+            'link',
+            'linkReference',
+            'image',
+            'imageReference',
+            'code',
+            'inlineCode',
+            'html',
+          ].includes(node.type)
+        ) {
+          return
+        }
+
+        node.children = node.children.flatMap(
+          (child): MarkdownNode[] => {
+
+            if (
+              child.type !== 'text' ||
+              typeof child.value !== 'string'
+            ) {
+              visit(child)
+              return [child]
+            }
+
+            const parts = child.value.split(
+              /(\[\d+\])/g
+            )
+
+            return parts
+              .filter(Boolean)
+              .map((part): MarkdownNode => {
+
+                const match =
+                  part.match(/^\[(\d+)\]$/)
+
+                const id = match
+                  ? Number(match[1])
+                  : null
+
+                if (
+                  id !== null &&
+                  allowed.has(id)
+                ) {
+                  return {
+                    type: 'link',
+                    url: `#citation-${id}`,
+                    children: [
+                      {
+                        type: 'text',
+                        value: part,
+                      },
+                    ],
+                  }
+                }
+
+                return {
+                  type: 'text',
+                  value: part,
+                }
+              })
+          }
+        )
+      }
+
+      visit(tree)
+    }
+  }
 }
 
 export default function ChatMessage({
@@ -57,6 +149,7 @@ export default function ChatMessage({
   status,
   confidence,
   latencyMs,
+  degraded = false,
   isLoading = false,
 
   // Display preferences
@@ -68,6 +161,8 @@ export default function ChatMessage({
   onEdit,
   onRegenerate,
   onFeedback,
+  onRetry,
+  onOpenTrace,
 }: ChatMessageProps) {
 
   const [copied, setCopied] = useState(false)
@@ -92,9 +187,19 @@ export default function ChatMessage({
     !isLoading &&
     Boolean(onEdit)
 
+  // Hide documentary references for unsupported responses
+  const visibleSources =
+    degraded ||
+    status === 'je_ne_sais_pas' ||
+    status === 'refus'
+      ? []
+      : sources
+
   // Copy message
   const handleCopy = async () => {
+
     try {
+
       await navigator.clipboard.writeText(content)
 
       setCopied(true)
@@ -103,6 +208,7 @@ export default function ChatMessage({
       window.setTimeout(() => {
         setCopied(false)
       }, 2000)
+
     } catch {
       setCopyError(true)
     }
@@ -110,6 +216,7 @@ export default function ChatMessage({
 
   // Start editing a user question
   const handleStartEditing = () => {
+
     if (isLoading || !onEdit) return
 
     setEditedContent(content)
@@ -118,12 +225,14 @@ export default function ChatMessage({
 
   // Cancel editing
   const handleCancelEditing = () => {
+
     setEditedContent(content)
     setIsEditing(false)
   }
 
   // Save the modified question
   const handleSaveEditing = () => {
+
     if (!canSaveEdit || !onEdit) return
 
     const confirmed = window.confirm(
@@ -138,6 +247,7 @@ export default function ChatMessage({
 
   // Regenerate an assistant response
   const handleRegenerate = () => {
+
     if (isLoading || !onRegenerate) return
 
     const confirmed = window.confirm(
@@ -153,6 +263,7 @@ export default function ChatMessage({
   const handleFeedback = (
     value: 'positive' | 'negative'
   ) => {
+
     if (!onFeedback) return
 
     onFeedback(
@@ -162,6 +273,7 @@ export default function ChatMessage({
 
   // User message
   if (role === 'user') {
+
     return (
       <div className="group flex justify-end">
 
@@ -178,7 +290,9 @@ export default function ChatMessage({
               />
 
               <span className="text-xs font-medium text-primary">
+
                 Modifier la question
+
               </span>
 
             </div>
@@ -215,7 +329,9 @@ export default function ChatMessage({
                     : 'text-muted'
                 }`}
               >
+
                 {characterCount} / {MAX_QUESTION_LENGTH}
+
               </span>
 
             </div>
@@ -227,8 +343,10 @@ export default function ChatMessage({
                 role="alert"
                 className="mt-2 text-xs text-red-600"
               >
+
                 La question ne doit pas dépasser
                 2000 caractères.
+
               </p>
 
             )}
@@ -241,7 +359,9 @@ export default function ChatMessage({
                 onClick={handleCancelEditing}
                 className="cursor-pointer rounded-lg border border-line bg-workspace px-4 py-2 text-xs font-medium text-primary transition hover:bg-hover"
               >
+
                 Annuler
+
               </button>
 
               <button
@@ -250,7 +370,9 @@ export default function ChatMessage({
                 onClick={handleSaveEditing}
                 className="cursor-pointer rounded-lg bg-primary px-4 py-2 text-xs font-medium text-white transition hover:bg-[#3b4038] disabled:cursor-not-allowed disabled:opacity-50"
               >
+
                 Envoyer
+
               </button>
 
             </div>
@@ -265,7 +387,9 @@ export default function ChatMessage({
             <div className="rounded-2xl bg-hover px-5 py-3">
 
               <p className="whitespace-pre-wrap break-words text-sm leading-relaxed text-primary">
+
                 {content}
+
               </p>
 
             </div>
@@ -286,12 +410,16 @@ export default function ChatMessage({
               >
 
                 {copied ? (
+
                   <Check
                     size={14}
                     className="text-emerald-600"
                   />
+
                 ) : (
+
                   <Copy size={14} />
+
                 )}
 
               </button>
@@ -321,7 +449,9 @@ export default function ChatMessage({
                 role="status"
                 className="text-xs text-red-700"
               >
+
                 Impossible de copier la question.
+
               </span>
 
             )}
@@ -350,22 +480,30 @@ export default function ChatMessage({
         <div>
 
           <h3 className="text-sm font-semibold text-primary">
+
             Juris AI
+
           </h3>
 
           <p className="text-xs text-muted">
+
             Assistant de recherche juridique
+
           </p>
 
         </div>
 
       </div>
 
-      {/* Backend response status and evidence verification */}
+      {/* Backend response status */}
       {/* Always visible regardless of display preferences */}
       {status ? (
 
-        <ResponseStatus status={status} />
+        <ResponseStatus
+          status={status}
+          verified={verified}
+          degraded={degraded}
+        />
 
       ) : insufficientEvidence ? (
 
@@ -379,12 +517,16 @@ export default function ChatMessage({
           <div>
 
             <p className="text-xs font-semibold text-amber-800">
+
               Preuves insuffisantes
+
             </p>
 
             <p className="mt-1 text-xs leading-relaxed text-amber-700">
+
               Les informations disponibles ne permettent
               pas de confirmer une réponse juridique fiable.
+
             </p>
 
           </div>
@@ -401,7 +543,9 @@ export default function ChatMessage({
           />
 
           <span className="text-xs font-medium text-emerald-700">
+
             Réponse vérifiée
+
           </span>
 
         </div>
@@ -410,10 +554,15 @@ export default function ChatMessage({
 
         <div className="flex items-center gap-2 rounded-lg border border-line bg-sidebar p-3">
 
-          <Info size={16} className="text-muted" />
+          <Info
+            size={16}
+            className="text-muted"
+          />
 
           <span className="text-xs text-muted">
+
             Réponse non vérifiée
+
           </span>
 
         </div>
@@ -421,14 +570,17 @@ export default function ChatMessage({
       ) : null}
 
       {/* Agentic RAG response metadata */}
-      {showMetadata && (
+      {showMetadata &&
+        !degraded &&
+        status !== 'je_ne_sais_pas' &&
+        status !== 'refus' && (
 
-        <ResponseMetadata
-          confidence={confidence}
-          latencyMs={latencyMs}
-        />
+          <ResponseMetadata
+            confidence={confidence}
+            latencyMs={latencyMs}
+          />
 
-      )}
+        )}
 
       {/* Assistant response */}
       <div className="
@@ -482,55 +634,153 @@ export default function ChatMessage({
         [&_hr]:border-line
       ">
 
-        <ReactMarkdown>
+        <ReactMarkdown
+          skipHtml
+          remarkPlugins={
+            showReferences
+              ? [citationPlugin(visibleSources)]
+              : []
+          }
+          components={{
+
+            a: ({ href, children }) => {
+
+              const match = href?.match(
+                /^#citation-(\d+)$/
+              )
+
+              const sourceId = match
+                ? Number(match[1])
+                : null
+
+              if (
+                showReferences &&
+                sourceId !== null &&
+                visibleSources.includes(sourceId)
+              ) {
+
+                return (
+                  <button
+                    type="button"
+                    disabled={!onSourceClick}
+                    onClick={() =>
+                      onSourceClick?.(sourceId)
+                    }
+                    aria-label={`Consulter la source ${sourceId}`}
+                    title={`Consulter la source ${sourceId}`}
+                    className="mx-0.5 inline-flex cursor-pointer rounded-md border border-line bg-sidebar px-1.5 py-0.5 text-xs font-medium text-primary transition hover:bg-hover disabled:cursor-default"
+                  >
+
+                    {children}
+
+                  </button>
+                )
+              }
+
+              return (
+                <a
+                  href={href}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="underline"
+                >
+
+                  {children}
+
+                </a>
+              )
+            },
+          }}
+        >
+
           {content}
+
         </ReactMarkdown>
 
       </div>
 
       {/* Legal references */}
-      {showReferences && sources.length > 0 && (
+      {showReferences &&
+        visibleSources.length > 0 && (
 
-        <div className="border-t border-line pt-4">
+          <div className="border-t border-line pt-4">
 
-          <div className="mb-3 flex items-center gap-2">
+            <div className="mb-3 flex items-center gap-2">
 
-            <BookOpen
-              size={15}
-              className="text-muted"
-            />
+              <BookOpen
+                size={15}
+                className="text-muted"
+              />
 
-            <h4 className="text-[11px] font-semibold uppercase tracking-wider text-muted">
-              Références juridiques
-            </h4>
+              <h4 className="text-[11px] font-semibold uppercase tracking-wider text-muted">
+
+                Références juridiques
+
+              </h4>
+
+            </div>
+
+            <div className="flex flex-wrap gap-2">
+
+              {visibleSources.map((sourceId) => (
+
+                <button
+                  key={sourceId}
+                  type="button"
+                  disabled={!onSourceClick}
+                  onClick={() =>
+                    onSourceClick?.(sourceId)
+                  }
+                  className="flex cursor-pointer items-center gap-2 rounded-md border border-line bg-sidebar px-3 py-2 text-xs font-medium text-primary transition hover:bg-hover disabled:cursor-default"
+                >
+
+                  <BookOpen size={13} />
+
+                  Source [{sourceId}]
+
+                </button>
+
+              ))}
+
+            </div>
 
           </div>
 
-          <div className="flex flex-wrap gap-2">
+        )}
 
-            {sources.map((sourceId) => (
+      {/* Retry a degraded response */}
+      {degraded && onRetry && (
 
-              <button
-                key={sourceId}
-                type="button"
-                disabled={!onSourceClick}
-                onClick={() =>
-                  onSourceClick?.(sourceId)
-                }
-                className="flex cursor-pointer items-center gap-2 rounded-md border border-line bg-sidebar px-3 py-2 text-xs font-medium text-primary transition hover:bg-hover disabled:cursor-default"
-              >
+        <button
+          type="button"
+          disabled={isLoading}
+          onClick={onRetry}
+          className="flex cursor-pointer items-center gap-2 rounded-lg border border-line bg-sidebar px-3 py-2 text-xs font-medium text-primary transition hover:bg-hover disabled:cursor-not-allowed disabled:opacity-50"
+        >
 
-                <BookOpen size={13} />
+          <RefreshCw size={14} />
 
-                Source [{sourceId}]
+          Réessayer
 
-              </button>
+        </button>
 
-            ))}
+      )}
 
-          </div>
+      {/* Administrator execution trace */}
+      {onOpenTrace && (
 
-        </div>
+        <button
+          type="button"
+          onClick={onOpenTrace}
+          disabled={isLoading}
+          className="flex cursor-pointer items-center gap-2 rounded-lg border border-line bg-sidebar px-3 py-2 text-xs font-medium text-primary transition hover:bg-hover disabled:cursor-not-allowed disabled:opacity-50"
+        >
+
+          <BookOpen size={14} />
+
+          Voir la trace d'exécution
+
+        </button>
 
       )}
 
@@ -565,7 +815,7 @@ export default function ChatMessage({
         </button>
 
         {/* Regenerate response */}
-        {onRegenerate && (
+        {onRegenerate && !degraded && (
 
           <button
             type="button"
@@ -584,7 +834,7 @@ export default function ChatMessage({
         )}
 
         {/* Response feedback */}
-        {onFeedback && (
+        {onFeedback && !degraded && (
 
           <div className="flex items-center gap-1 border-l border-line pl-3">
 
@@ -641,13 +891,15 @@ export default function ChatMessage({
         )}
 
         {/* Feedback confirmation */}
-        {feedback && onFeedback && (
+        {feedback && onFeedback && !degraded && (
 
           <span
             role="status"
             className="text-[11px] text-muted"
           >
+
             Merci pour votre retour.
+
           </span>
 
         )}
@@ -659,7 +911,9 @@ export default function ChatMessage({
             role="status"
             className="text-xs text-red-700"
           >
+
             Impossible de copier la réponse.
+
           </span>
 
         )}

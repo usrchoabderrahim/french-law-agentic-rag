@@ -1,15 +1,28 @@
-import { useState, useEffect, useRef } from 'react'
+import {
+  useState,
+  useEffect,
+  useRef,
+  useCallback,
+} from 'react'
 
-import AgenticProgress from './components/chat/AgenticProgress'
+import {
+  LoaderCircle,
+  CheckCircle2,
+  AlertCircle,
+} from 'lucide-react'
 
 import MainLayout from './components/layout/MainLayout'
 import Sidebar from './components/layout/Sidebar'
 import type { WorkspaceView } from './components/layout/Sidebar'
 
+import AdminJobsPage from './components/admin/AdminJobsPage'
+import AdminTracePage from './components/admin/AdminTracePage'
+
 import ChatHeader from './components/chat/ChatHeader'
 import ChatWelcome from './components/chat/ChatWelcome'
 import ChatInput from './components/chat/ChatInput'
 import ChatMessage from './components/chat/ChatMessage'
+import LoginPage from './components/auth/LoginPage'
 
 import SourcesPage from './components/sources/SourcesPage'
 import SourcePanel from './components/sources/SourcePanel'
@@ -23,36 +36,43 @@ import type {
   MessageFeedback,
 } from './types/chat'
 
+import type {
+  Corpus,
+  ConversationDetail,
+  Job,
+  User,
+  ApiError,
+} from './lib/api-types'
+
+import {
+  ensureVisitor,
+  getCurrentUser,
+  getConversations,
+  getConversation,
+  createConversation,
+  deleteConversation,
+  askQuestion,
+  getJob,
+  logout,
+  USE_MOCK,
+} from './lib/api'
+
 import { DEFAULT_SETTINGS } from './types/settings'
 import type { AppSettings } from './types/settings'
 
-import { askLegalQuestion } from './services/chatService'
-import { prepareConversationHistory } from './utils/conversationHistory'
-import { exportConversation } from './utils/exportConversation'
-
-// Application theme hook
 import { useTheme } from './hooks/useTheme'
 
-const STORAGE_KEY = 'legal-assistant-conversations'
 const SETTINGS_STORAGE_KEY = 'legal-assistant-settings'
 const MAX_QUESTION_LENGTH = 2000
 
-// Load saved conversations
-function loadConversations(): Conversation[] {
-  try {
-    const saved = localStorage.getItem(STORAGE_KEY)
+type CorpusId = Corpus['id']
 
-    if (!saved) return []
+const DEFAULT_CORPORA: CorpusId[] = [
+  'fstbm',
+  'ocr',
+]
 
-    const parsed = JSON.parse(saved)
-
-    return Array.isArray(parsed) ? parsed : []
-  } catch {
-    return []
-  }
-}
-
-// Load saved application settings
+// Load application settings
 function loadSettings(): AppSettings {
   try {
     const saved = localStorage.getItem(
@@ -83,137 +103,734 @@ function loadSettings(): AppSettings {
           ? parsed.showReferences
           : DEFAULT_SETTINGS.showReferences,
     }
+
   } catch {
     return { ...DEFAULT_SETTINGS }
   }
 }
 
-// Generate the next message ID
-function getNextMessageId(messages: Message[]): number {
-  return messages.reduce(
-    (maxId, message) => Math.max(maxId, message.id),
-    0
-  ) + 1
-}
-
-// Generate the next legal source ID
-function getNextSourceId(sources: LegalSource[]): number {
-  return sources.reduce(
-    (maxId, source) => Math.max(maxId, source.id),
-    0
-  ) + 1
-}
-
-// Keep only sources referenced by retained messages
-function getRetainedSources(
-  messages: Message[],
-  sources: LegalSource[]
-): LegalSource[] {
-  const referencedIds = new Set(
-    messages.flatMap((message) => message.sources ?? [])
-  )
-
-  return sources.filter((source) =>
-    referencedIds.has(source.id)
-  )
-}
-
-// Generate a title from the first question
-function createConversationTitle(question: string): string {
-  return question.length > 45
-    ? question.slice(0, 45) + '...'
-    : question
-}
-
-// Validate a legal question
+// Validate legal questions
 function isValidQuestion(question: string): boolean {
-  const trimmedQuestion = question.trim()
+  const trimmed = question.trim()
 
   return (
-    trimmedQuestion.length > 0 &&
-    trimmedQuestion.length <= MAX_QUESTION_LENGTH
+    trimmed.length > 0 &&
+    trimmed.length <= MAX_QUESTION_LENGTH
   )
+}
+
+// Convert API errors into French messages
+function getErrorMessage(error: unknown): string {
+
+  if (
+    error &&
+    typeof error === 'object' &&
+    'error' in error
+  ) {
+
+    const apiError = error as ApiError
+
+    switch (apiError.error?.code) {
+
+      case 'question_empty':
+        return 'Écrivez une question.'
+
+      case 'question_too_long':
+        return 'La question dépasse 2000 caractères.'
+
+      case 'invalid_corpora':
+        return 'Choisissez au moins un corpus.'
+
+      case 'job_in_progress':
+        return 'Une question est déjà en cours dans cette conversation.'
+
+      case 'rate_limited': {
+
+        const seconds = Number(
+          apiError.error.details?.retry_after
+        )
+
+        if (
+          Number.isFinite(seconds) &&
+          seconds > 0
+        ) {
+          return `Trop de questions. Réessayez dans ${Math.ceil(
+            seconds / 60
+          )} minute(s).`
+        }
+
+        return 'Trop de questions. Réessayez plus tard.'
+      }
+
+      case 'rag_not_ready':
+        return "L'assistant démarre. Veuillez réessayer."
+
+      case 'http_401':
+      case 'unauthorized':
+      case 'invalid_token':
+        return 'Votre session a expiré. Veuillez vous reconnecter.'
+
+      case 'http_403':
+      case 'forbidden':
+        return 'Accès non autorisé.'
+
+      case 'http_404':
+      case 'not_found':
+        return 'Conversation ou traitement introuvable.'
+
+      case 'network_error':
+        return 'Impossible de contacter le serveur.'
+
+      case 'invalid_response':
+        return 'La réponse du serveur est invalide.'
+
+      default:
+        return (
+          apiError.error?.message ||
+          'Une erreur est survenue.'
+        )
+    }
+  }
+
+  if (error instanceof Error) {
+    return error.message
+  }
+
+  return 'Une erreur est survenue. Veuillez réessayer.'
+}
+
+// Convert the backend conversation into our existing UI format
+function convertConversation(
+  detail: ConversationDetail
+): Conversation {
+
+  const sources: LegalSource[] = []
+
+  const messages: Message[] =
+    detail.messages.map((message, index) => {
+
+      if (
+        message.author === 'user' ||
+        !message.answer
+      ) {
+
+        return {
+          id: index + 1,
+          role: message.author,
+          content: message.content,
+          jobId: message.job_id ?? undefined,
+        }
+      }
+
+      const answer = message.answer
+
+      const citationMap =
+        new Map<number, number>()
+
+      const messageSources: number[] = []
+
+      const canDisplaySources =
+        !answer.degraded &&
+        answer.status !== 'je_ne_sais_pas' &&
+        answer.status !== 'refus'
+
+      if (canDisplaySources) {
+
+        for (const citation of answer.citations) {
+
+          const sourceId = sources.length + 1
+
+          citationMap.set(
+            citation.n,
+            sourceId
+          )
+
+          sources.push({
+            id: sourceId,
+            document: citation.document,
+            page: citation.page ?? undefined,
+            excerpt: citation.extract,
+            chunkId: citation.chunk_id,
+          })
+
+          messageSources.push(sourceId)
+        }
+      }
+
+      // Backend citation numbers restart for each answer.
+      // Use unique source IDs across the conversation.
+      let content = answer.answer.replace(
+        /\[(\d+)\]/g,
+        (match, number: string) => {
+
+          const mappedId = citationMap.get(
+            Number(number)
+          )
+
+          return mappedId === undefined
+            ? match
+            : `[${mappedId}]`
+        }
+      )
+
+      if (answer.degraded) {
+
+        content =
+          'Le service est momentanément saturé. Veuillez réessayer plus tard.'
+      }
+
+      if (
+        answer.warning &&
+        !answer.degraded
+      ) {
+
+        content += `\n\n⚠️ ${answer.warning}`
+      }
+
+      if (
+        answer.status === 'partielle' &&
+        answer.not_found.length > 0 &&
+        !content.includes(
+          "Ce que je n'ai pas trouvé"
+        )
+      ) {
+
+        content +=
+          "\n\n### Ce que je n'ai pas trouvé\n\n" +
+          answer.not_found
+            .map((item) => `- ${item}`)
+            .join('\n')
+      }
+
+      return {
+        id: index + 1,
+        role: 'assistant',
+
+        content,
+        sources: messageSources,
+
+        verified:
+          !USE_MOCK &&
+          answer.status === 'reponse' &&
+          answer.route === 'recherche' &&
+          messageSources.length > 0 &&
+          !answer.degraded,
+
+        insufficientEvidence:
+          answer.status === 'je_ne_sais_pas' &&
+          !answer.degraded,
+
+        status: answer.status,
+
+        degraded: answer.degraded,
+
+        jobId: message.job_id ?? undefined,
+
+        confidence:
+          answer.status === 'je_ne_sais_pas' ||
+          answer.status === 'refus' ||
+          answer.degraded ||
+          answer.route === 'direct'
+            ? null
+            : answer.confidence,
+
+        feedback: null,
+      }
+    })
+
+  return {
+    id: detail.id,
+    title: detail.title || 'Nouvelle discussion',
+    messages,
+    sources,
+    createdAt: detail.created_at,
+    updatedAt: detail.updated_at,
+  }
+}
+
+// Find the latest job that may need polling
+function findPendingJob(
+  detail: ConversationDetail
+): string | null {
+
+  const latestQuestion = [...detail.messages]
+    .reverse()
+    .find(
+      (message) =>
+        message.author === 'user' &&
+        message.job_id
+    )
+
+  if (!latestQuestion?.job_id) {
+    return null
+  }
+
+  const completed = detail.messages.some(
+    (message) =>
+      message.author === 'assistant' &&
+      message.job_id === latestQuestion.job_id
+  )
+
+  return completed
+    ? null
+    : latestQuestion.job_id
+}
+
+// Download exported data
+function downloadFile(
+  content: string,
+  filename: string,
+  mimeType: string
+) {
+
+  const blob = new Blob(
+    [content],
+    { type: mimeType }
+  )
+
+  const url = URL.createObjectURL(blob)
+
+  const link = document.createElement('a')
+
+  try {
+
+    link.href = url
+    link.download = filename
+
+    document.body.appendChild(link)
+    link.click()
+
+  } finally {
+
+    link.remove()
+
+    window.setTimeout(() => {
+      URL.revokeObjectURL(url)
+    }, 1000)
+  }
+}
+
+// Cancellable delay between polling requests
+function wait(
+  milliseconds: number,
+  signal: AbortSignal
+): Promise<void> {
+
+  return new Promise((resolve, reject) => {
+
+    if (signal.aborted) {
+
+      reject(
+        new DOMException(
+          'Aborted',
+          'AbortError'
+        )
+      )
+
+      return
+    }
+
+    const onAbort = () => {
+
+      window.clearTimeout(timer)
+
+      reject(
+        new DOMException(
+          'Aborted',
+          'AbortError'
+        )
+      )
+    }
+
+    const timer = window.setTimeout(() => {
+
+      signal.removeEventListener(
+        'abort',
+        onAbort
+      )
+
+      resolve()
+
+    }, milliseconds)
+
+    signal.addEventListener(
+      'abort',
+      onAbort,
+      { once: true }
+    )
+  })
 }
 
 function App() {
-  const [conversations, setConversations] =
-    useState<Conversation[]>(loadConversations)
 
-  // Application settings
+  const [conversations, setConversations] =
+    useState<Conversation[]>([])
+
   const [settings, setSettings] =
     useState<AppSettings>(loadSettings)
 
-  // Apply the selected application theme
   useTheme(settings.theme)
+
+  const [user, setUser] =
+    useState<User | null>(null)
+
+  const [showLogin, setShowLogin] = useState(
+    () => window.location.pathname === '/login'
+  )
+
+  const [adminPage, setAdminPage] = useState<
+    'jobs' | 'trace' | null
+  >(() => {
+
+    const path = window.location.pathname
+
+    if (/^\/admin\/jobs\/?$/.test(path)) {
+      return 'jobs'
+    }
+
+    if (/^\/admin\/traces\/[^/]+\/?$/.test(path)) {
+      return 'trace'
+    }
+
+    return null
+  })
+
+  const [selectedJobId, setSelectedJobId] =
+    useState<string | null>(() => {
+
+      const match = window.location.pathname.match(
+        /^\/admin\/traces\/([^/]+)\/?$/
+      )
+
+      return match ? match[1] : null
+    })
+
+  const [initializing, setInitializing] =
+    useState(true)
+
+  const [errorMessage, setErrorMessage] =
+    useState<string | null>(null)
 
   const [activeView, setActiveView] =
     useState<WorkspaceView>('assistant')
 
-  const [activeConversationId, setActiveConversationId] =
-    useState<string | null>(
-      () => conversations[0]?.id ?? null
-    )
+  const [
+    activeConversationId,
+    setActiveConversationId,
+  ] = useState<string | null>(null)
 
   const [selectedSource, setSelectedSource] =
     useState<LegalSource | null>(null)
 
-  const [loadingConversationId, setLoadingConversationId] =
-    useState<string | null>(null)
+  const [
+    loadingConversationId,
+    setLoadingConversationId,
+  ] = useState<string | null>(null)
+
+  const [currentJob, setCurrentJob] =
+    useState<Job | null>(null)
+
+  const [isSubmitting, setIsSubmitting] =
+    useState(false)
 
   const requestInProgress = useRef(false)
 
-  const messagesEndRef = useRef<HTMLDivElement>(null)
+  const pollingController =
+    useRef<AbortController | null>(null)
 
-  // Current conversation
-  const activeConversation = conversations.find(
-    (conversation) =>
-      conversation.id === activeConversationId
-  )
+  const failedJobs =
+    useRef(new Set<string>())
 
-  const messages = activeConversation?.messages ?? []
+  const messagesEndRef =
+    useRef<HTMLDivElement>(null)
 
-  const sources = activeConversation?.sources ?? []
+  const activeConversation =
+    conversations.find(
+      (conversation) =>
+        conversation.id === activeConversationId
+    )
 
-  const isLoading = loadingConversationId !== null
+  const messages =
+    activeConversation?.messages ?? []
 
-  // Save conversations locally
-  // This also saves response feedback
+  const sources =
+    activeConversation?.sources ?? []
+
+  const isLoading =
+    initializing ||
+    isSubmitting ||
+    loadingConversationId !== null
+
+  // Save only application settings locally.
+  // Conversations are managed by the backend.
   useEffect(() => {
-    try {
-      localStorage.setItem(
-        STORAGE_KEY,
-        JSON.stringify(conversations)
-      )
-    } catch (error) {
-      console.error(
-        'Conversation storage failed:',
-        error
-      )
-    }
-  }, [conversations])
 
-  // Save application settings locally
-  useEffect(() => {
     try {
+
       localStorage.setItem(
         SETTINGS_STORAGE_KEY,
         JSON.stringify(settings)
       )
+
     } catch (error) {
+
       console.error(
         'Settings storage failed:',
         error
       )
     }
+
   }, [settings])
 
-  // Automatically scroll to the latest message
+  // Insert or replace a server conversation
+  const updateConversation = useCallback(
+    (detail: ConversationDetail) => {
+
+      const converted =
+        convertConversation(detail)
+
+      setConversations((previous) => [
+
+        converted,
+
+        ...previous.filter(
+          (item) => item.id !== converted.id
+        ),
+
+      ].sort(
+        (a, b) =>
+          b.updatedAt.localeCompare(a.updatedAt)
+      ))
+    },
+    []
+  )
+
+  // Poll the backend until the job finishes
+  const pollJob = useCallback(
+    async (
+      jobId: string,
+      conversationId: string,
+      signal: AbortSignal
+    ) => {
+
+      while (!signal.aborted) {
+
+        const job = await getJob(
+          jobId,
+          signal
+        )
+
+        if (signal.aborted) return
+
+        setCurrentJob(job)
+
+        if (job.state === 'done') {
+
+          const detail =
+            await getConversation(
+              conversationId
+            )
+
+          if (signal.aborted) return
+
+          updateConversation(detail)
+
+          return
+        }
+
+        if (job.state === 'failed') {
+
+          failedJobs.current.add(jobId)
+
+          throw new Error(
+            job.error?.message ||
+            'Le traitement a échoué. Veuillez réessayer.'
+          )
+        }
+
+        await wait(2000, signal)
+      }
+    },
+    [updateConversation]
+  )
+
+  // Start or resume job polling
+  const trackJob = useCallback(
+    async (
+      jobId: string,
+      conversationId: string
+    ) => {
+
+      if (failedJobs.current.has(jobId)) {
+        return
+      }
+
+      pollingController.current?.abort()
+
+      const controller =
+        new AbortController()
+
+      pollingController.current =
+        controller
+
+      requestInProgress.current = true
+
+      setLoadingConversationId(
+        conversationId
+      )
+
+      setCurrentJob(null)
+
+      try {
+
+        await pollJob(
+          jobId,
+          conversationId,
+          controller.signal
+        )
+
+      } catch (error) {
+
+        if (!controller.signal.aborted) {
+
+          setErrorMessage(
+            getErrorMessage(error)
+          )
+        }
+
+      } finally {
+
+        if (
+          pollingController.current ===
+          controller
+        ) {
+
+          pollingController.current = null
+
+          setLoadingConversationId(null)
+          setCurrentJob(null)
+          setIsSubmitting(false)
+
+          requestInProgress.current = false
+        }
+      }
+    },
+    [pollJob]
+  )
+
+  // Initialize the visitor and load server conversations
   useEffect(() => {
+
+    let cancelled = false
+
+    const initialize = async () => {
+
+      try {
+
+        await ensureVisitor()
+
+        const currentUser =
+          await getCurrentUser()
+
+        const summaries =
+          await getConversations()
+
+        const details = await Promise.all(
+          summaries.map((item) =>
+            getConversation(item.id)
+          )
+        )
+
+        if (cancelled) return
+
+        setUser(currentUser)
+
+        const converted = details
+          .map(convertConversation)
+          .sort(
+            (a, b) =>
+              b.updatedAt.localeCompare(
+                a.updatedAt
+              )
+          )
+
+        setConversations(converted)
+
+        // Support a direct conversation URL
+        const routeMatch =
+          window.location.pathname.match(
+            /^\/c\/([^/]+)\/?$/
+          )
+
+        const requestedId =
+          routeMatch
+            ? routeMatch[1]
+            : null
+
+        const selected =
+          details.find(
+            (item) => item.id === requestedId
+          ) ?? details[0]
+
+        setActiveConversationId(
+          selected?.id ?? null
+        )
+
+        setInitializing(false)
+
+        // Resume the latest unfinished job
+        if (selected) {
+
+          const pendingJob =
+            findPendingJob(selected)
+
+          if (pendingJob) {
+
+            void trackJob(
+              pendingJob,
+              selected.id
+            )
+          }
+        }
+
+      } catch (error) {
+
+        if (!cancelled) {
+
+          setErrorMessage(
+            getErrorMessage(error)
+          )
+
+          setInitializing(false)
+        }
+      }
+    }
+
+    void initialize()
+
+    return () => {
+
+      cancelled = true
+
+      pollingController.current?.abort()
+
+      pollingController.current = null
+
+      requestInProgress.current = false
+    }
+
+  }, [trackJob])
+
+  // Scroll to the latest message
+  useEffect(() => {
+
     if (activeView === 'assistant') {
+
       messagesEndRef.current?.scrollIntoView({
         behavior: 'smooth',
       })
     }
+
   }, [
     messages.length,
     activeConversationId,
@@ -221,124 +838,388 @@ function App() {
     activeView,
   ])
 
-  // Update application settings
-  const handleSettingsChange = (
-    updatedSettings: AppSettings
+  // Open administrator login
+  const handleOpenLogin = () => {
+
+    if (
+      requestInProgress.current ||
+      initializing
+    ) {
+      return
+    }
+
+    setErrorMessage(null)
+    setShowLogin(true)
+
+    window.history.replaceState(
+      {},
+      '',
+      '/login'
+    )
+  }
+
+  // Return to the assistant
+  const handleCloseLogin = () => {
+
+    setShowLogin(false)
+
+    window.history.replaceState(
+      {},
+      '',
+      activeConversationId
+        ? `/c/${encodeURIComponent(activeConversationId)}`
+        : '/'
+    )
+  }
+
+  // Administrator login successful
+  const handleLoginSuccess = (
+    authenticatedUser: User
   ) => {
-    setSettings(updatedSettings)
+
+    if (
+      authenticatedUser.role !== 'admin' ||
+      !authenticatedUser.is_authenticated
+    ) {
+
+      void logout().finally(() => {
+        window.location.replace('/')
+      })
+
+      return
+    }
+
+    pollingController.current?.abort()
+
+    // Reload using the authenticated identity.
+    // Mock and real credentials now survive refresh.
+    window.location.replace('/')
+  }
+
+  // Administrator logout
+  const handleLogout = async () => {
+
+    if (requestInProgress.current) return
+
+    requestInProgress.current = true
+
+    setIsSubmitting(true)
+
+    pollingController.current?.abort()
+
+    setUser(null)
+    setConversations([])
+    setActiveConversationId(null)
+    setSelectedSource(null)
+    setAdminPage(null)
+    setSelectedJobId(null)
+
+    try {
+
+      await logout()
+
+    } catch (error) {
+
+      console.error(
+        'Logout initialization failed:',
+        error
+      )
+
+    } finally {
+
+      window.location.replace('/')
+    }
+  }
+
+  // Open administrator dashboard
+  const handleOpenAdminJobs = () => {
+
+    if (
+      user?.role !== 'admin' ||
+      !user.is_authenticated
+    ) {
+      return
+    }
+
+    setAdminPage('jobs')
+    setSelectedJobId(null)
+
+    window.history.replaceState(
+      {},
+      '',
+      '/admin/jobs'
+    )
+  }
+
+  // Open an execution trace
+  const handleOpenAdminTrace = (
+    jobId: string
+  ) => {
+
+    if (
+      user?.role !== 'admin' ||
+      !user.is_authenticated
+    ) {
+      return
+    }
+
+    setSelectedJobId(jobId)
+    setAdminPage('trace')
+
+    window.history.replaceState(
+      {},
+      '',
+      `/admin/traces/${encodeURIComponent(jobId)}`
+    )
+  }
+
+  // Return from administration
+  const handleCloseAdmin = () => {
+
+    setAdminPage(null)
+    setSelectedJobId(null)
+    setActiveView('assistant')
+
+    window.history.replaceState(
+      {},
+      '',
+      activeConversationId
+        ? `/c/${encodeURIComponent(activeConversationId)}`
+        : '/'
+    )
   }
 
   // Change the active workspace
-  const handleViewChange = (view: WorkspaceView) => {
+  const handleViewChange = (
+    view: WorkspaceView
+  ) => {
+
     setActiveView(view)
     setSelectedSource(null)
   }
 
   // Start a new conversation
   const handleNewConversation = () => {
+
+    if (requestInProgress.current) return
+
     setActiveView('assistant')
     setActiveConversationId(null)
     setSelectedSource(null)
+    setErrorMessage(null)
+
+    window.history.replaceState(
+      {},
+      '',
+      '/'
+    )
   }
 
-  // Select an existing conversation
-  const handleSelectConversation = (id: string) => {
+  // Open a server conversation
+  const handleSelectConversation = async (
+    id: string
+  ) => {
+
+    if (
+      requestInProgress.current ||
+      initializing
+    ) {
+      return
+    }
+
+    requestInProgress.current = true
+
+    setIsSubmitting(true)
     setActiveView('assistant')
     setActiveConversationId(id)
     setSelectedSource(null)
-  }
+    setErrorMessage(null)
 
-  // Rename a conversation
-  const handleRenameConversation = (
-    id: string,
-    title: string
-  ) => {
-    const trimmedTitle = title.trim()
-
-    if (!trimmedTitle) return
-
-    const now = new Date().toISOString()
-
-    setConversations((previous) =>
-      previous.map((conversation) =>
-        conversation.id === id
-          ? {
-              ...conversation,
-              title: trimmedTitle,
-              updatedAt: now,
-            }
-          : conversation
-      )
-    )
-  }
-
-  // Delete a conversation and its associated sources
-  const handleDeleteConversation = (id: string) => {
-    setConversations((previous) =>
-      previous.filter(
-        (conversation) => conversation.id !== id
-      )
+    window.history.replaceState(
+      {},
+      '',
+      `/c/${encodeURIComponent(id)}`
     )
 
-    if (activeConversationId === id) {
-      setActiveConversationId(null)
-      setSelectedSource(null)
+    try {
+
+      const detail =
+        await getConversation(id)
+
+      updateConversation(detail)
+
+      const pendingJob =
+        findPendingJob(detail)
+
+      if (
+        pendingJob &&
+        !failedJobs.current.has(pendingJob)
+      ) {
+
+        await trackJob(
+          pendingJob,
+          id
+        )
+      }
+
+    } catch (error) {
+
+      setErrorMessage(
+        getErrorMessage(error)
+      )
+
+    } finally {
+
+      requestInProgress.current = false
+
+      setIsSubmitting(false)
     }
   }
 
-  // Save positive or negative response feedback
+  // Rename is not supported by the current backend
+  const handleRenameConversation = () => {
+
+    setErrorMessage(
+      "Le renommage n'est pas encore pris en charge par l'API."
+    )
+  }
+
+  // Delete a conversation from the server
+  const handleDeleteConversation = async (
+    id: string
+  ) => {
+
+    if (
+      requestInProgress.current ||
+      initializing
+    ) {
+      return
+    }
+
+    requestInProgress.current = true
+
+    setIsSubmitting(true)
+
+    try {
+
+      await deleteConversation(id)
+
+      setConversations((previous) =>
+        previous.filter(
+          (item) => item.id !== id
+        )
+      )
+
+      if (activeConversationId === id) {
+
+        setActiveConversationId(null)
+        setSelectedSource(null)
+
+        window.history.replaceState(
+          {},
+          '',
+          '/'
+        )
+      }
+
+    } catch (error) {
+
+      setErrorMessage(
+        getErrorMessage(error)
+      )
+
+    } finally {
+
+      requestInProgress.current = false
+
+      setIsSubmitting(false)
+    }
+  }
+
+  // Feedback remains local
   const handleMessageFeedback = (
     conversationId: string,
     messageId: number,
     feedback: MessageFeedback
   ) => {
+
     setConversations((previous) =>
+
       previous.map((conversation) => {
-        if (conversation.id !== conversationId) {
+
+        if (
+          conversation.id !== conversationId
+        ) {
           return conversation
         }
 
         return {
+
           ...conversation,
-          messages: conversation.messages.map(
-            (message) =>
-              message.id === messageId &&
-              message.role === 'assistant'
-                ? {
-                    ...message,
-                    feedback,
-                  }
-                : message
-          ),
+
+          messages:
+            conversation.messages.map(
+              (message) =>
+                message.id === messageId
+                  ? {
+                      ...message,
+                      feedback,
+                    }
+                  : message
+            ),
         }
       })
     )
   }
 
-  // Export an individual conversation as Markdown
-  const handleExportConversation = (id: string) => {
-    const conversation = conversations.find(
-      (item) => item.id === id
-    )
+  // Export an individual conversation
+  const handleExportConversation = (
+    id: string
+  ) => {
+
+    const conversation =
+      conversations.find(
+        (item) => item.id === id
+      )
 
     if (!conversation) return
 
-    try {
-      exportConversation(conversation)
-    } catch (error) {
-      console.error(
-        'Conversation export failed:',
-        error
-      )
+    const content = [
 
-      window.alert(
-        "Impossible d'exporter cette discussion. Veuillez réessayer."
-      )
-    }
+      `# ${conversation.title}`,
+
+      USE_MOCK
+        ? 'Mode démonstration — données simulées.'
+        : 'Outil de recherche juridique — ne remplace pas un conseil professionnel.',
+
+      ...conversation.messages.map(
+        (message) =>
+          `## ${
+            message.role === 'user'
+              ? 'Utilisateur'
+              : 'Juris AI'
+          }\n\n${message.content}`
+      ),
+
+      '## Sources',
+
+      ...conversation.sources.map(
+        (source) =>
+          `### [${source.id}] ${source.document}\n\n${source.excerpt ?? ''}`
+      ),
+
+    ].join('\n\n')
+
+    downloadFile(
+      content,
+      `juris-ai-${id}.md`,
+      'text/markdown;charset=utf-8'
+    )
   }
 
-  // Export all conversations as a JSON file
+  // Export all conversations
   const handleExportAllConversations = () => {
+
     if (
       conversations.length === 0 ||
       requestInProgress.current
@@ -346,482 +1227,530 @@ function App() {
       return
     }
 
-    try {
-      const exportDate = new Date()
-
-      const exportData = {
+    const content = JSON.stringify(
+      {
         application: 'Juris AI',
-        version: '1.0',
-        schemaVersion: 1,
-        mode: 'demonstration',
 
-        disclaimer:
-          'Les réponses sont simulées et ne constituent pas un avis juridique professionnel.',
+        mode:
+          USE_MOCK
+            ? 'demonstration'
+            : 'backend',
 
-        exportedAt: exportDate.toISOString(),
+        exportedAt:
+          new Date().toISOString(),
 
-        conversationCount: conversations.length,
+        conversationCount:
+          conversations.length,
 
         conversations,
-      }
+      },
+      null,
+      2
+    )
 
-      const json = JSON.stringify(
-        exportData,
-        null,
-        2
-      )
-
-      const blob = new Blob(
-        [json],
-        {
-          type: 'application/json;charset=utf-8',
-        }
-      )
-
-      const url = URL.createObjectURL(blob)
-
-      const link = document.createElement('a')
-
-      try {
-        link.href = url
-
-        link.download =
-          `juris-ai-historique-${exportDate
-            .toISOString()
-            .slice(0, 10)}.json`
-
-        document.body.appendChild(link)
-
-        link.click()
-      } finally {
-        link.remove()
-
-        window.setTimeout(() => {
-          URL.revokeObjectURL(url)
-        }, 1000)
-      }
-    } catch (error) {
-      console.error(
-        'History export failed:',
-        error
-      )
-
-      window.alert(
-        "Impossible d'exporter l'historique. Veuillez réessayer."
-      )
-    }
+    downloadFile(
+      content,
+      `juris-ai-historique-${new Date()
+        .toISOString()
+        .slice(0, 10)}.json`,
+      'application/json;charset=utf-8'
+    )
   }
 
-  // Clear all locally saved conversations
-  const handleClearHistory = () => {
+  // Delete all conversations
+  const handleClearHistory = async () => {
+
     if (requestInProgress.current) return
 
+    requestInProgress.current = true
+
+    setIsSubmitting(true)
+
+    const deletedIds: string[] = []
+
     try {
-      localStorage.removeItem(STORAGE_KEY)
+
+      for (const conversation of conversations) {
+
+        await deleteConversation(
+          conversation.id
+        )
+
+        deletedIds.push(
+          conversation.id
+        )
+      }
+
     } catch (error) {
-      console.error(
-        'History removal failed:',
-        error
+
+      setErrorMessage(
+        getErrorMessage(error)
       )
 
-      window.alert(
-        "Impossible de supprimer l'historique local."
+    } finally {
+
+      setConversations((previous) =>
+        previous.filter(
+          (item) =>
+            !deletedIds.includes(item.id)
+        )
       )
 
-      return
+      if (
+        activeConversationId &&
+        deletedIds.includes(
+          activeConversationId
+        )
+      ) {
+
+        setActiveConversationId(null)
+        setSelectedSource(null)
+
+        window.history.replaceState(
+          {},
+          '',
+          '/'
+        )
+      }
+
+      requestInProgress.current = false
+
+      setIsSubmitting(false)
     }
-
-    setConversations([])
-
-    setActiveConversationId(null)
-
-    setSelectedSource(null)
   }
 
-  // Shared request function for sending, editing
-  // and regenerating legal questions
-  const executeQuestion = async (
+  // Send a question to Django
+  const handleSend = async (
     question: string,
-    conversation: Conversation | undefined,
-    previousMessages: Message[],
-    existingUserMessage?: Message
+    selectedCorpora: CorpusId[] =
+      DEFAULT_CORPORA
   ) => {
-    const trimmedQuestion = question.trim()
 
-    // Validate the question and prevent concurrent requests
     if (
-      !isValidQuestion(trimmedQuestion) ||
-      requestInProgress.current
+      !isValidQuestion(question) ||
+      selectedCorpora.length === 0 ||
+      requestInProgress.current ||
+      initializing ||
+      !user
     ) {
       return
     }
 
     requestInProgress.current = true
 
-    const conversationId =
-      conversation?.id ?? crypto.randomUUID()
-
-    const allExistingMessages =
-      conversation?.messages ?? []
-
-    const allExistingSources =
-      conversation?.sources ?? []
-
-    // Preserve sources associated with previous messages
-    const retainedSources = getRetainedSources(
-      previousMessages,
-      allExistingSources
-    )
-
-    // Prepare the relevant conversation history
-    const history =
-      prepareConversationHistory(previousMessages)
-
-    const now = new Date().toISOString()
-
-    // Create or reuse the user message
-    const userMessage: Message = existingUserMessage
-      ? {
-          ...existingUserMessage,
-          content: trimmedQuestion,
-        }
-      : {
-          id: getNextMessageId(allExistingMessages),
-          role: 'user',
-          content: trimmedQuestion,
-        }
-
-    // Avoid reusing currently existing message IDs
-    const assistantMessageId = Math.max(
-      getNextMessageId(allExistingMessages),
-      userMessage.id + 1
-    )
-
-    const nextMessages = [
-      ...previousMessages,
-      userMessage,
-    ]
-
-    // Create a new conversation if necessary
-    if (!conversation) {
-      const newConversation: Conversation = {
-        id: conversationId,
-        title: createConversationTitle(trimmedQuestion),
-        messages: nextMessages,
-        sources: retainedSources,
-        createdAt: now,
-        updatedAt: now,
-      }
-
-      setConversations((previous) => [
-        newConversation,
-        ...previous,
-      ])
-
-      setActiveConversationId(conversationId)
-    } else {
-      // Update the existing conversation
-      setConversations((previous) =>
-        previous.map((item) =>
-          item.id === conversationId
-            ? {
-                ...item,
-                messages: nextMessages,
-                sources: retainedSources,
-                updatedAt: now,
-              }
-            : item
-        )
-      )
-    }
-
-    setLoadingConversationId(conversationId)
+    setIsSubmitting(true)
+    setErrorMessage(null)
     setSelectedSource(null)
 
     try {
-      // Request an answer through the API service
-      const response = await askLegalQuestion(
-        trimmedQuestion,
-        history
-      )
 
-      const nextSourceId =
-        getNextSourceId(retainedSources)
+      await ensureVisitor()
 
-      // Assign unique IDs to the new legal references
-      const responseSources = response.sources.map(
-        (source, index) => ({
-          ...source,
-          id: nextSourceId + index,
+      let conversationId =
+        activeConversationId
+
+      // Django creates the official conversation UUID
+      if (!conversationId) {
+
+        const created =
+          await createConversation()
+
+        conversationId = created.id
+
+        updateConversation({
+          ...created,
+          messages: [],
         })
-      )
 
-      const assistantMessage: Message = {
-        id: assistantMessageId,
-        role: 'assistant',
-        content: response.answer,
-
-        // Legal references
-        sources: responseSources.map(
-          (source) => source.id
-        ),
-
-        // Evidence verification
-        verified: response.verified,
-        insufficientEvidence:
-          response.insufficientEvidence,
-
-        // Agentic RAG metadata
-        status: response.status,
-        confidence: response.confidence,
-        latencyMs: response.latencyMs,
-
-        // New responses have no previous feedback
-        feedback: null,
+        setActiveConversationId(
+          conversationId
+        )
       }
 
-      const responseTime = new Date().toISOString()
+      setActiveView('assistant')
 
-      // Save the new answer and its sources
-      setConversations((previous) =>
-        previous.map((item) =>
-          item.id === conversationId
-            ? {
-                ...item,
-                messages: [
-                  ...item.messages,
-                  assistantMessage,
-                ],
-
-                sources: [
-                  ...item.sources,
-                  ...responseSources,
-                ],
-
-                updatedAt: responseTime,
-              }
-            : item
-        )
+      window.history.replaceState(
+        {},
+        '',
+        `/c/${encodeURIComponent(
+          conversationId
+        )}`
       )
+
+      // Django immediately returns a job ID
+      const submitted =
+        await askQuestion(
+          conversationId,
+          question.trim(),
+          selectedCorpora
+        )
+
+      // Retrieve the user message created by Django
+      try {
+
+        const detail =
+          await getConversation(
+            conversationId
+          )
+
+        updateConversation(detail)
+
+      } catch (error) {
+
+        // The question has already been submitted.
+        // Continue tracking the accepted job.
+        setErrorMessage(
+          getErrorMessage(error)
+        )
+      }
+
+      // Start polling every two seconds
+      await trackJob(
+        submitted.job_id,
+        conversationId
+      )
+
     } catch (error) {
-      console.error(
-        'Legal request failed:',
-        error
+
+      setErrorMessage(
+        getErrorMessage(error)
       )
 
-      const errorTime = new Date().toISOString()
-
-      const errorMessage: Message = {
-        id: assistantMessageId,
-        role: 'assistant',
-        content:
-          'Une erreur est survenue. Veuillez réessayer.',
-        feedback: null,
-      }
-
-      setConversations((previous) =>
-        previous.map((item) =>
-          item.id === conversationId
-            ? {
-                ...item,
-                messages: [
-                  ...item.messages,
-                  errorMessage,
-                ],
-                updatedAt: errorTime,
-              }
-            : item
-        )
-      )
     } finally {
-      setLoadingConversationId(null)
+
       requestInProgress.current = false
+
+      setIsSubmitting(false)
     }
   }
 
-  // Submit a new legal question
-  const handleSend = async (question: string) => {
-    if (
-      !isValidQuestion(question) ||
-      requestInProgress.current
-    ) {
-      return
-    }
-
-    await executeQuestion(
-      question,
-      activeConversation,
-      activeConversation?.messages ?? []
-    )
-  }
-
-  // Edit a previously submitted question
-  const handleEditMessage = async (
-    messageId: number,
-    newContent: string
+  // Retry a degraded assistant response
+  const handleRetry = (
+    message: Message
   ) => {
-    const trimmedContent = newContent.trim()
 
     if (
-      !activeConversation ||
+      !message.degraded ||
       requestInProgress.current ||
-      !isValidQuestion(trimmedContent)
+      isLoading
     ) {
       return
     }
 
-    // Find the user message to edit
-    const messageIndex =
-      activeConversation.messages.findIndex(
-        (message) =>
-          message.id === messageId &&
-          message.role === 'user'
-      )
+    const index = messages.findIndex(
+      (item) => item.id === message.id
+    )
 
-    if (messageIndex === -1) return
+    const previousQuestion =
+      messages
+        .slice(0, index)
+        .reverse()
+        .find(
+          (item) =>
+            item.role === 'user' &&
+            (
+              !message.jobId ||
+              item.jobId === message.jobId
+            )
+        )
 
-    const originalMessage =
-      activeConversation.messages[messageIndex]
+    if (!previousQuestion) return
 
-    // Avoid regenerating an unchanged question
-    if (
-      originalMessage.content.trim() === trimmedContent
-    ) {
-      return
-    }
+    const confirmed = window.confirm(
+      'Réessayer cette question dans les deux corpus ?'
+    )
 
-    // Keep only messages before the edited question
-    const previousMessages =
-      activeConversation.messages.slice(
-        0,
-        messageIndex
-      )
+    if (!confirmed) return
 
-    // Submit the modified question
-    await executeQuestion(
-      trimmedContent,
-      activeConversation,
-      previousMessages
+    void handleSend(
+      previousQuestion.content,
+      DEFAULT_CORPORA
     )
   }
 
-  // Regenerate a previously generated response
-  const handleRegenerateResponse = async (
-    messageId: number
+  // Select a legal source
+  const handleSourceClick = (
+    sourceId: number
   ) => {
-    if (
-      !activeConversation ||
-      requestInProgress.current
-    ) {
-      return
-    }
 
-    const conversationMessages =
-      activeConversation.messages
-
-    // Find the assistant response
-    const assistantIndex =
-      conversationMessages.findIndex(
-        (message) =>
-          message.id === messageId &&
-          message.role === 'assistant'
-      )
-
-    if (assistantIndex <= 0) return
-
-    // Find the corresponding user question
-    let userMessageIndex = assistantIndex - 1
-
-    while (
-      userMessageIndex >= 0 &&
-      conversationMessages[userMessageIndex].role !==
-        'user'
-    ) {
-      userMessageIndex--
-    }
-
-    if (userMessageIndex < 0) return
-
-    const originalQuestion =
-      conversationMessages[userMessageIndex]
-
-    if (!isValidQuestion(originalQuestion.content)) {
-      return
-    }
-
-    // Keep the context preceding the original question
-    const previousMessages =
-      conversationMessages.slice(
-        0,
-        userMessageIndex
-      )
-
-    // Regenerate using the original question
-    await executeQuestion(
-      originalQuestion.content,
-      activeConversation,
-      previousMessages,
-      originalQuestion
-    )
-  }
-
-  // Select a legal citation in the current conversation
-  const handleSourceClick = (sourceId: number) => {
     const source = sources.find(
       (item) => item.id === sourceId
     )
 
     if (source) {
+
       setSelectedSource(source)
     }
   }
 
-  // Open a source from the legal sources workspace
+  // Open a source from the sources workspace
   const handleOpenSource = (
     conversationId: string,
     sourceId: number
   ) => {
-    const conversation = conversations.find(
-      (item) => item.id === conversationId
-    )
 
-    const source = conversation?.sources.find(
-      (item) => item.id === sourceId
-    )
+    if (requestInProgress.current) return
+
+    const conversation =
+      conversations.find(
+        (item) =>
+          item.id === conversationId
+      )
+
+    const source =
+      conversation?.sources.find(
+        (item) => item.id === sourceId
+      )
 
     if (!conversation || !source) return
 
-    setActiveConversationId(conversationId)
+    setActiveConversationId(
+      conversationId
+    )
+
     setSelectedSource(source)
     setActiveView('assistant')
+
+    window.history.replaceState(
+      {},
+      '',
+      `/c/${encodeURIComponent(
+        conversationId
+      )}`
+    )
+  }
+
+  // Administrator login
+  if (showLogin) {
+
+    return (
+      <LoginPage
+        onLogin={handleLoginSuccess}
+        onBack={handleCloseLogin}
+      />
+    )
+  }
+
+  // Administrator pages loading
+  if (adminPage && initializing) {
+
+    return (
+      <div className="flex h-dvh items-center justify-center bg-workspace text-primary">
+
+        <LoaderCircle
+          size={22}
+          className="animate-spin"
+        />
+
+      </div>
+    )
+  }
+
+  // Prevent unauthorized administrator access
+  if (
+    adminPage &&
+    (
+      user?.role !== 'admin' ||
+      !user.is_authenticated
+    )
+  ) {
+
+    return (
+      <div className="flex h-dvh flex-col items-center justify-center gap-4 bg-workspace px-5 text-center text-primary">
+
+        <AlertCircle
+          size={30}
+          className="text-muted"
+        />
+
+        <h1 className="text-xl font-semibold">
+
+          Accès réservé aux administrateurs
+
+        </h1>
+
+        <button
+          type="button"
+          onClick={handleCloseAdmin}
+          className="rounded-xl border border-line px-4 py-2.5 text-sm hover:bg-hover"
+        >
+
+          Retour à l'assistant
+
+        </button>
+
+      </div>
+    )
+  }
+
+  // Administrator jobs
+  if (
+    user?.role === 'admin' &&
+    adminPage === 'jobs'
+  ) {
+
+    return (
+      <AdminJobsPage
+        onBack={handleCloseAdmin}
+        onOpenTrace={handleOpenAdminTrace}
+      />
+    )
+  }
+
+  // Administrator execution trace
+  if (
+    user?.role === 'admin' &&
+    adminPage === 'trace' &&
+    selectedJobId
+  ) {
+
+    return (
+      <AdminTracePage
+        key={selectedJobId}
+        jobId={selectedJobId}
+        onBack={handleOpenAdminJobs}
+      />
+    )
   }
 
   return (
     <MainLayout
+
       sidebar={
+
         <Sidebar
+
           conversations={conversations}
-          activeConversationId={activeConversationId}
+
+          activeConversationId={
+            activeConversationId
+          }
+
           activeView={activeView}
+
           onViewChange={handleViewChange}
-          onNewConversation={handleNewConversation}
-          onSelectConversation={handleSelectConversation}
-          onRenameConversation={handleRenameConversation}
-          onDeleteConversation={handleDeleteConversation}
-          onExportConversation={handleExportConversation}
+
+          onNewConversation={
+            handleNewConversation
+          }
+
+          onSelectConversation={
+            handleSelectConversation
+          }
+
+          onRenameConversation={
+            handleRenameConversation
+          }
+
+          onDeleteConversation={
+            handleDeleteConversation
+          }
+
+          onExportConversation={
+            handleExportConversation
+          }
+
         />
       }
 
       chat={
+
         <>
+
+          {/* Unified workspace header */}
+          <ChatHeader
+
+            title={
+              activeView === 'sources'
+                ? 'Sources juridiques'
+                : activeView === 'settings'
+                  ? 'Paramètres'
+                  : 'Recherche juridique'
+            }
+
+            initializing={initializing}
+
+            connected={Boolean(user)}
+
+            isMock={USE_MOCK}
+
+            isAdmin={
+              user?.role === 'admin' &&
+              user.is_authenticated
+            }
+
+            isLoading={isLoading}
+
+            onLogin={handleOpenLogin}
+
+            onLogout={() => void handleLogout()}
+
+            onAdministration={handleOpenAdminJobs}
+
+          />
+
+          {/* API error */}
+          {errorMessage && (
+
+            <div
+              role="alert"
+              className="m-3 flex shrink-0 items-start gap-2 rounded-xl border border-red-200 bg-red-50 p-3"
+            >
+
+              <AlertCircle
+                size={16}
+                className="mt-0.5 shrink-0 text-red-600"
+              />
+
+              <p className="flex-1 text-xs text-red-700">
+
+                {errorMessage}
+
+              </p>
+
+              <button
+                type="button"
+                onClick={() =>
+                  setErrorMessage(null)
+                }
+                className="text-xs font-medium text-red-700"
+              >
+
+                Fermer
+
+              </button>
+
+            </div>
+
+          )}
 
           {/* Assistant workspace */}
           {activeView === 'assistant' && (
+
             <>
 
-              <ChatHeader />
 
-              {messages.length === 0 ? (
+
+              {initializing ? (
+
+                <div className="min-h-0 min-w-0 flex-1 overflow-y-auto px-4 py-4 sm:px-6">
+
+
+                    <div className="mx-auto w-full max-w-3xl space-y-4">
+
+                    <LoaderCircle
+                      size={18}
+                      className="animate-spin"
+                    />
+
+                    Connexion au serveur...
+
+                  </div>
+
+                </div>
+
+              ) : messages.length === 0 &&
+                !isLoading ? (
 
                 <ChatWelcome
                   onSelectQuestion={handleSend}
@@ -836,6 +1765,7 @@ function App() {
                     {messages.map((message) => (
 
                       <ChatMessage
+
                         key={`${activeConversationId}-${message.id}`}
 
                         role={message.role}
@@ -844,7 +1774,9 @@ function App() {
 
                         sources={message.sources}
 
-                        verified={message.verified}
+                        verified={
+                          message.verified
+                        }
 
                         insufficientEvidence={
                           message.insufficientEvidence
@@ -852,45 +1784,63 @@ function App() {
 
                         status={message.status}
 
-                        confidence={message.confidence}
+                        degraded={
+                          message.degraded
+                        }
 
-                        latencyMs={message.latencyMs}
+                        confidence={
+                          message.confidence
+                        }
+
+                        latencyMs={
+                          message.latencyMs
+                        }
 
                         isLoading={isLoading}
 
-                        showMetadata={settings.showMetadata}
+                        showMetadata={
+                          settings.showMetadata
+                        }
 
-                        showReferences={settings.showReferences}
+                        showReferences={
+                          settings.showReferences
+                        }
 
-                        feedback={message.feedback ?? null}
+                        feedback={
+                          message.feedback ?? null
+                        }
 
-                        onSourceClick={handleSourceClick}
+                        onSourceClick={
+                          handleSourceClick
+                        }
 
-                        onEdit={
-                          message.role === 'user'
-                            ? (newContent) => {
-                                void handleEditMessage(
-                                  message.id,
-                                  newContent
-                                )
-                              }
+                        onRetry={
+                          message.degraded
+                            ? () => handleRetry(message)
                             : undefined
                         }
 
-                        onRegenerate={
-                          message.role === 'assistant'
+                        onOpenTrace={
+                          user?.role === 'admin' &&
+                          message.role === 'assistant' &&
+                          message.jobId
                             ? () => {
-                                void handleRegenerateResponse(
-                                  message.id
-                                )
+
+                                if (message.jobId) {
+
+                                  handleOpenAdminTrace(
+                                    message.jobId
+                                  )
+                                }
                               }
                             : undefined
                         }
 
                         onFeedback={
                           message.role === 'assistant' &&
-                          activeConversationId !== null
+                          activeConversationId
                             ? (feedback) => {
+
                                 handleMessageFeedback(
                                   activeConversationId,
                                   message.id,
@@ -899,15 +1849,139 @@ function App() {
                               }
                             : undefined
                         }
+
                       />
 
                     ))}
 
-                    {/* Agentic RAG processing indicator */}
-                    {loadingConversationId ===
-                      activeConversationId &&
+                    {/* Backend-driven progression */}
+                    {loadingConversationId !== null &&
+                      loadingConversationId ===
+                        activeConversationId &&
                       isLoading && (
-                        <AgenticProgress />
+
+                        <div
+                          aria-live="polite"
+                          className="rounded-2xl border border-line bg-sidebar p-4"
+                        >
+
+                          <div className="flex items-center gap-2">
+
+                            <LoaderCircle
+                              size={17}
+                              className="animate-spin text-primary"
+                            />
+
+                            <p className="text-sm font-medium text-primary">
+
+                              Analyse juridique en cours
+
+                            </p>
+
+                          </div>
+
+                          <div className="mt-4 space-y-3">
+
+                            {!currentJob?.progress.length && (
+
+                              <p className="text-xs text-muted">
+
+                                En attente du traitement...
+
+                              </p>
+
+                            )}
+
+                            {currentJob?.progress.map(
+                              (step, index) => {
+
+                                const isCurrent =
+                                  currentJob.state === 'running' &&
+                                  step.node === currentJob.current_node &&
+                                  index ===
+                                    currentJob.progress.length - 1
+
+                                const attempt =
+                                  currentJob.progress
+                                    .slice(0, index + 1)
+                                    .filter(
+                                      (item) =>
+                                        item.node === 'chercheur'
+                                    ).length
+
+                                const stepLabel =
+                                  step.node === 'chercheur' &&
+                                  attempt > 1
+                                    ? `Nouvelle tentative de recherche (${attempt})`
+                                    : step.label
+
+                                return (
+
+                                  <div
+                                    key={`${step.node}-${index}`}
+                                    className="flex items-center gap-2"
+                                  >
+
+                                    {isCurrent ? (
+
+                                      <LoaderCircle
+                                        size={15}
+                                        className="animate-spin text-primary"
+                                      />
+
+                                    ) : (
+
+                                      <CheckCircle2
+                                        size={15}
+                                        className="text-emerald-600"
+                                      />
+
+                                    )}
+
+                                    <span className="flex-1 text-xs text-primary">
+
+                                      {stepLabel}
+
+                                    </span>
+
+                                    <span className="text-[10px] tabular-nums text-muted">
+
+                                      {step.t.toFixed(1)} s
+
+                                    </span>
+
+                                  </div>
+
+                                )
+                              }
+                            )}
+
+                          </div>
+
+                          {!USE_MOCK &&
+                            (
+                              currentJob?.progress.at(-1)?.t ?? 0
+                            ) >= 30 && (
+
+                              <p className="mt-4 text-xs font-medium text-primary">
+
+                                La recherche se poursuit.
+                                Merci de votre patience.
+
+                              </p>
+
+                            )}
+
+                          <p className="mt-4 text-[11px] leading-relaxed text-muted">
+
+                            {USE_MOCK
+                              ? 'Simulation du workflow agentique.'
+                              : 'Une réponse vérifiée peut prendre entre 1 et 4 minutes.'}
+
+                          </p>
+
+                        </div>
+
                       )}
 
                     <div ref={messagesEndRef} />
@@ -919,34 +1993,59 @@ function App() {
               )}
 
               <ChatInput
-                key={activeConversationId ?? 'new'}
+
+                key={
+                  activeConversationId ?? 'new'
+                }
+
                 onSend={handleSend}
-                isLoading={isLoading}
+
+                isLoading={
+                  isLoading || !user
+                }
+
               />
 
             </>
+
           )}
 
-          {/* Legal sources workspace */}
+          {/* Sources workspace */}
           {activeView === 'sources' && (
 
             <SourcesPage
+
               conversations={conversations}
+
               onOpenSource={handleOpenSource}
+
             />
 
           )}
 
-          {/* Functional settings workspace */}
+          {/* Settings workspace */}
           {activeView === 'settings' && (
 
             <SettingsPage
+
               settings={settings}
-              conversationCount={conversations.length}
+
+              conversationCount={
+                conversations.length
+              }
+
               isLoading={isLoading}
-              onSettingsChange={handleSettingsChange}
-              onExportAll={handleExportAllConversations}
-              onClearHistory={handleClearHistory}
+
+              onSettingsChange={setSettings}
+
+              onExportAll={
+                handleExportAllConversations
+              }
+
+              onClearHistory={
+                handleClearHistory
+              }
+
             />
 
           )}
@@ -955,7 +2054,9 @@ function App() {
       }
 
       sources={
+
         <SourcePanel
+
           sources={
             activeView === 'assistant'
               ? sources
@@ -973,8 +2074,10 @@ function App() {
           onCloseSource={() =>
             setSelectedSource(null)
           }
+
         />
       }
+
     />
   )
 }
