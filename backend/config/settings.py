@@ -170,7 +170,8 @@ SIMPLE_JWT = {
 # --- CORS : uniquement l'origine du frontend ---------------------------------------
 from corsheaders.defaults import default_headers  # noqa: E402
 
-CORS_ALLOWED_ORIGINS = env_list("CORS_ALLOWED_ORIGINS", "http://localhost:3000")
+CORS_ALLOWED_ORIGINS = env_list("CORS_ALLOWED_ORIGINS",
+                                "http://localhost:5173,http://localhost:3000")  # 5173 : Vite
 CORS_ALLOW_HEADERS = (*default_headers, "x-visitor-id")
 
 # --- Agent RAG --------------------------------------------------------------------
