@@ -3,7 +3,8 @@
 Contrôles :
   1. chaque [n] du texte existe dans la table citations ;
   2. chaque chunk_id cité appartient aux passages validés (rien d'inventé) ;
-  3. chaque citation a document, page et extrait ;
+  3. chaque citation a document et extrait, et une page si le passage source en a une
+     (les passages tirés d'une page web n'en ont pas) ;
   4. l'extrait cité figure bien dans le texte du passage.
 """
 from __future__ import annotations
@@ -16,8 +17,8 @@ from ..text import fold
 _MARK = re.compile(r"\[(\d+)\]")
 
 
-def validated_passages(sub_results: dict) -> dict[str, str]:
-    return {p["chunk_id"]: p["text"] for s in sub_results.values() if s["status"] == "valide"
+def validated_passages(sub_results: dict) -> dict[str, dict]:
+    return {p["chunk_id"]: p for s in sub_results.values() if s["status"] == "valide"
             for p in s["passages"]}
 
 
@@ -40,11 +41,15 @@ def check_citations(answer: str, citations: list, sub_results: dict) -> list[str
         if chunk_id not in allowed:
             errors.append(f"[{n}] chunk_id {chunk_id!r} absent des passages validés (inventé)")
             continue
-        for field in ("document", "page", "extract"):
+        source = allowed[chunk_id]
+        required = ["document", "extract"]
+        if source.get("page") is not None:
+            required.insert(1, "page")
+        for field in required:
             if c.get(field) in (None, ""):
                 errors.append(f"[{n}] champ « {field} » manquant")
         extract = c.get("extract")
-        if isinstance(extract, str) and extract and fold(extract) not in fold(allowed[chunk_id]):
+        if isinstance(extract, str) and extract and fold(extract) not in fold(source["text"]):
             errors.append(f"[{n}] l'extrait cité ne figure pas dans le passage {chunk_id}")
     return errors
 
