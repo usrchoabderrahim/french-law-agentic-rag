@@ -33,6 +33,7 @@ réponse, cite ses sources, et le dit quand il ne trouve pas.
 - [Tests](#tests)
 - [Structure du dépôt](#structure-du-dépôt)
 - [État du projet et limites](#état-du-projet-et-limites)
+- [Relation avec le composant arabe](#relation-avec-le-composant-arabe)
 - [Contribuer](#contribuer)
 
 ## Architecture
