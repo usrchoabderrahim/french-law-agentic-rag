@@ -24,7 +24,11 @@ INSTRUCTIONS = """
      system_description, sans rien ajouter), ou réponse déjà présente dans l'historique
      AVEC ses citations (recopie-la dans direct_answer) ;
    - "recherche" : toute nouvelle question juridique ou réglementaire ;
-   - "refus" : hors périmètre.
+   - "refus" : UNIQUEMENT si la question n'a aucun rapport avec le corpus (cuisine, sport,
+     code informatique…). Le corpus couvre les lois et Bulletins officiels marocains ET les
+     règlements universitaires de la FST Béni Mellal (licence, doctorat, thèse, examens,
+     inscription, E-Scolarité, admission) : ces questions vont en "recherche".
+     En cas de doute : "recherche".
 3. Si route = "recherche", décompose en 1 à 4 sous-questions si la demande en contient plusieurs.
 Format : {"route": "...", "standalone_question": "...", "direct_answer": null,
           "sub_questions": [{"id": "q1", "text": "..."}]}

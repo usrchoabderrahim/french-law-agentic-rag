@@ -62,6 +62,21 @@ def test_citations_valides():
     assert check_citations(GOOD["answer"], GOOD["citations"], _subs()) == []
 
 
+def test_page_non_exigee_si_le_passage_source_n_en_a_pas():
+    subs = _subs()
+    for sub in subs.values():
+        for p in sub["passages"]:
+            if p["chunk_id"] == "c1":
+                p["page"] = None                      # passage tiré d'une page web
+    citations = [{**GOOD["citations"][0], "page": None}, GOOD["citations"][1]]
+    assert check_citations(GOOD["answer"], citations, subs) == []
+    # l'extrait reste contrôlé, et les autres passages exigent toujours leur page
+    fausse = [{**citations[0], "extract": "cinq ans au maximum"}, {**citations[1], "page": None}]
+    errors = check_citations(GOOD["answer"], fausse, subs)
+    assert any("ne figure pas" in e for e in errors)
+    assert any(e.startswith("[2]") and "page" in e for e in errors)
+
+
 @pytest.mark.parametrize("mutate,needle", [
     (lambda a, c: (a + " Voir aussi [7].", c), "[7] utilisé"),                       # n inconnu
     (lambda a, c: (a, [{**c[0], "chunk_id": "c_invente"}, c[1]]), "inventé"),        # chunk inventé
