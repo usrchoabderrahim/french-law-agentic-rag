@@ -32,7 +32,7 @@ $env:RAG_FAKE="1"; python manage.py runserver 8000
 1. `pip install -e ".[retrieval]"` depuis la racine du dépôt.
 2. Décompresser `embeddings_fstbm.zip` et `embeddings_ocr.zip` (à demander à Abderrahim) dans
    `data/embeddings/embeddings_fstbm/` et `data/embeddings/embeddings_ocr/`.
-3. Créer `.env` à la racine du dépôt à partir de `backend/.env.example` : `RAG_FAKE=0`,
+3. Créer `.env` à la racine du dépôt à partir de `backend/env.example` : `RAG_FAKE=0`,
    `RAG_LLM=openrouter` et **votre propre** `OPENROUTER_API_KEY` (gratuite, jamais committée).
    Sans GPU ni modèle bge-m3 : `RAG_SEARCH_MODE=bm25`. Hors-ligne : `RAG_LLM=heuristic`.
 4. `python manage.py runserver 8000`. L'agent est chargé en arrière-plan au démarrage
